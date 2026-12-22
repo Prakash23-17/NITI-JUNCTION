@@ -7,6 +7,9 @@ import {
   Search,
   Pencil,
   Trash2,
+  IndianRupee,
+  History,
+  X,
 } from "lucide-react";
 import api from "../services/api";
 
@@ -16,6 +19,16 @@ function Bookings() {
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
   const [updatingId, setUpdatingId] = useState("");
+  const [selectedBooking, setSelectedBooking] = useState(null);
+  const [paymentAmount, setPaymentAmount] = useState("");
+  const [paymentMode, setPaymentMode] = useState("CASH");
+  const [utrNumber, setUtrNumber] = useState("");
+  const [paymentDate, setPaymentDate] = useState(
+    new Date().toISOString().slice(0, 10)
+  );
+  const [savingPayment, setSavingPayment] = useState(false);
+  const [historyId, setHistoryId] = useState("");
+
   const navigate = useNavigate();
 
   const fetchBookings = async () => {
@@ -24,8 +37,6 @@ function Bookings() {
       setError("");
 
       const response = await api.get("/api/bookings");
-      console.log("BOOKINGS API DATA:", response.data);
-
       setBookings(Array.isArray(response.data) ? response.data : []);
     } catch (err) {
       console.error("BOOKINGS LOAD ERROR:", err);
@@ -66,6 +77,9 @@ function Bookings() {
   const getPrintType = (booking) =>
     booking.service || booking.printType || booking.print_type || "-";
 
+  const getPayments = (booking) =>
+    booking.payments || [];
+
   const filteredBookings = bookings.filter((booking) => {
     const name = getName(booking).toLowerCase();
     const mobile = String(booking.mobile || "");
@@ -87,12 +101,10 @@ function Bookings() {
     return parsedDate.toLocaleDateString("en-IN");
   };
 
-  // FLEX AND DIGITAL PRINT DETAILS
   const getItemDetails = (booking) => {
     const items = getItems(booking);
     const printType = String(getPrintType(booking)).toUpperCase();
 
-    // DIGITAL PRINT DETAILS
     if (printType.includes("DIGITAL")) {
       const size =
         booking.digitalSize ||
@@ -115,7 +127,6 @@ GSM: ${gsm}
 Quantity: ${quantity} Sheets`;
     }
 
-    // FLEX PRINT DETAILS
     if (!items.length) {
       return booking.description || "-";
     }
@@ -178,19 +189,13 @@ Quantity: ${quantity} Sheets`;
         `/api/bookings/${id}/status`,
         null,
         {
-          params: {
-            status: newStatus,
-          },
+          params: { status: newStatus },
         }
       );
 
-      console.log("Updated booking:", response.data);
-
       setBookings((previous) =>
         previous.map((item) =>
-          getId(item) === id
-            ? { ...item, status: response.data.status || newStatus }
-            : item
+          getId(item) === id ? response.data : item
         )
       );
     } catch (err) {
@@ -213,6 +218,80 @@ Quantity: ${quantity} Sheets`;
     }
 
     navigate(`/new-booking?edit=${id}`);
+  };
+
+  const openPaymentModal = (booking) => {
+    setSelectedBooking(booking);
+    setPaymentAmount("");
+    setPaymentMode("CASH");
+    setUtrNumber("");
+    setPaymentDate(new Date().toISOString().slice(0, 10));
+  };
+
+  const closePaymentModal = () => {
+    if (savingPayment) return;
+
+    setSelectedBooking(null);
+    setPaymentAmount("");
+    setPaymentMode("CASH");
+    setUtrNumber("");
+  };
+
+  const handleAddPayment = async (e) => {
+    e.preventDefault();
+
+    if (!selectedBooking) return;
+
+    const id = getId(selectedBooking);
+    const amount = Number(paymentAmount);
+
+    if (!amount || amount <= 0) {
+      alert("Valid payment amount enter karein.");
+      return;
+    }
+
+    if (amount > getDue(selectedBooking)) {
+      alert("Payment pending amount se zyada nahi ho sakti.");
+      return;
+    }
+
+    if (paymentMode === "ONLINE" && !utrNumber.trim()) {
+      alert("Online payment ke liye UTR number zaroori hai.");
+      return;
+    }
+
+    try {
+      setSavingPayment(true);
+
+      const currentTime = new Date().toTimeString().slice(0, 8);
+
+      const payload = {
+        amount: amount,
+        paymentMode: paymentMode,
+        utrNumber: paymentMode === "ONLINE" ? utrNumber.trim() : null,
+        paymentDate: `${paymentDate}T${currentTime}`,
+      };
+
+      await api.post(`/api/bookings/${id}/payments`, payload);
+
+      alert("Payment successfully save ho gayi.");
+
+      setSelectedBooking(null);
+      setPaymentAmount("");
+      setUtrNumber("");
+
+      await fetchBookings();
+    } catch (err) {
+      console.error("PAYMENT ERROR:", err);
+
+      alert(
+        err.response?.data?.message ||
+        err.response?.data ||
+        "Payment save nahi hui. Please try again."
+      );
+    } finally {
+      setSavingPayment(false);
+    }
   };
 
   return (
@@ -284,79 +363,152 @@ Quantity: ${quantity} Sheets`;
               ) : (
                 filteredBookings.map((booking) => {
                   const id = getId(booking);
+                  const payments = getPayments(booking);
 
                   return (
-                    <tr key={id || booking.bookingId}>
-                      <td style={styles.td}>
-                        {formatDate(
-                          booking.bookingDate ||
-                          booking.booking_date ||
-                          booking.date
-                        )}
-                      </td>
+                    <>
+                      <tr key={id || booking.bookingId}>
+                        <td style={styles.td}>
+                          {formatDate(
+                            booking.bookingDate ||
+                            booking.booking_date ||
+                            booking.date
+                          )}
+                        </td>
 
-                      <td style={styles.td}>
-                        <strong>{getName(booking) || "-"}</strong>
-                      </td>
+                        <td style={styles.td}>
+                          <strong>{getName(booking) || "-"}</strong>
+                        </td>
 
-                      <td style={styles.td}>
-                        {booking.mobile || "-"}
-                      </td>
+                        <td style={styles.td}>
+                          {booking.mobile || "-"}
+                        </td>
 
-                      <td style={styles.td}>
-                        {getPrintType(booking)}
-                      </td>
+                        <td style={styles.td}>
+                          {getPrintType(booking)}
+                        </td>
 
-                      <td style={{ ...styles.td, ...styles.itemDetails }}>
-                        {getItemDetails(booking)}
-                      </td>
+                        <td style={{ ...styles.td, ...styles.itemDetails }}>
+                          {getItemDetails(booking)}
+                        </td>
 
-                      <td style={styles.td}>
-                        {formatAmount(getTotal(booking))}
-                      </td>
+                        <td style={styles.td}>
+                          {formatAmount(getTotal(booking))}
+                        </td>
 
-                      <td style={styles.td}>
-                        {formatAmount(getPaid(booking))}
-                      </td>
+                        <td style={styles.paidTd}>
+                          {formatAmount(getPaid(booking))}
+                        </td>
 
-                      <td style={styles.td}>
-                        {formatAmount(getDue(booking))}
-                      </td>
+                        <td style={styles.dueTd}>
+                          {formatAmount(getDue(booking))}
+                        </td>
 
-                      <td style={styles.td}>
-                        <select
-                          value={booking.status || "PENDING"}
-                          disabled={updatingId === id}
-                          onChange={(e) =>
-                            handleStatusChange(booking, e.target.value)
-                          }
-                          style={styles.statusSelect}
-                        >
-                          <option value="PENDING">PENDING</option>
-                          <option value="COMPLETE">COMPLETE</option>
-                        </select>
-                      </td>
-
-                      <td style={styles.td}>
-                        <div style={styles.actions}>
-                          <button
-                            onClick={() => handleEdit(booking)}
-                            style={styles.editButton}
-                            title="Edit Booking"
+                        <td style={styles.td}>
+                          <select
+                            value={booking.status || "PENDING"}
+                            disabled={updatingId === id}
+                            onChange={(e) =>
+                              handleStatusChange(booking, e.target.value)
+                            }
+                            style={styles.statusSelect}
                           >
-                            <Pencil size={16} />
-                          </button>
+                            <option value="PENDING">PENDING</option>
+                            <option value="COMPLETE">COMPLETE</option>
+                          </select>
+                        </td>
 
-                          <button
-                            onClick={() => handleDelete(booking)}
-                            style={styles.deleteButton}
-                            title="Delete Booking"
-                          >
-                            <Trash2 size={16} />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
+                        <td style={styles.td}>
+                          <div style={styles.actions}>
+                            {getDue(booking) > 0 && (
+                              <button
+                                onClick={() => openPaymentModal(booking)}
+                                style={styles.paymentButton}
+                                title="Receive Payment"
+                              >
+                                <IndianRupee size={16} />
+                              </button>
+                            )}
+
+                            <button
+                              onClick={() =>
+                                setHistoryId(historyId === id ? "" : id)
+                              }
+                              style={styles.historyButton}
+                              title="Payment History"
+                            >
+                              <History size={16} />
+                            </button>
+
+                            <button
+                              onClick={() => handleEdit(booking)}
+                              style={styles.editButton}
+                              title="Edit Booking"
+                            >
+                              <Pencil size={16} />
+                            </button>
+
+                            <button
+                              onClick={() => handleDelete(booking)}
+                              style={styles.deleteButton}
+                              title="Delete Booking"
+                            >
+                              <Trash2 size={16} />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+
+                      {historyId === id && (
+                        <tr key={`${id}-history`}>
+                          <td colSpan="10" style={styles.historyCell}>
+                            <h3 style={styles.historyHeading}>
+                              Payment History - {getName(booking)}
+                            </h3>
+
+                            {payments.length === 0 ? (
+                              <p style={styles.noHistory}>
+                                Is booking ki payment history available nahi hai.
+                                Purani payments ka record tabhi dikhega jab woh
+                                history mein save hui hongi.
+                              </p>
+                            ) : (
+                              <div style={styles.historyTableWrapper}>
+                                <table style={styles.historyTable}>
+                                  <thead>
+                                    <tr>
+                                      <th style={styles.historyTh}>Date</th>
+                                      <th style={styles.historyTh}>Amount</th>
+                                      <th style={styles.historyTh}>Mode</th>
+                                      <th style={styles.historyTh}>UTR Number</th>
+                                    </tr>
+                                  </thead>
+
+                                  <tbody>
+                                    {payments.map((payment, index) => (
+                                      <tr key={index}>
+                                        <td style={styles.historyTd}>
+                                          {formatDate(payment.paymentDate)}
+                                        </td>
+                                        <td style={styles.historyTd}>
+                                          {formatAmount(payment.amount)}
+                                        </td>
+                                        <td style={styles.historyTd}>
+                                          {payment.paymentMode || "-"}
+                                        </td>
+                                        <td style={styles.historyTd}>
+                                          {payment.utrNumber || "-"}
+                                        </td>
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                </table>
+                              </div>
+                            )}
+                          </td>
+                        </tr>
+                      )}
+                    </>
                   );
                 })
               )}
@@ -368,6 +520,118 @@ Quantity: ${quantity} Sheets`;
       <p style={styles.count}>
         Total bookings: {filteredBookings.length}
       </p>
+
+      {selectedBooking && (
+        <div style={styles.modalOverlay}>
+          <div style={styles.modal}>
+            <div style={styles.modalHeader}>
+              <div>
+                <h2 style={styles.modalTitle}>Receive Payment</h2>
+                <p style={styles.modalSubtitle}>
+                  {getName(selectedBooking)}
+                </p>
+              </div>
+
+              <button
+                onClick={closePaymentModal}
+                style={styles.closeButton}
+                disabled={savingPayment}
+              >
+                <X size={21} />
+              </button>
+            </div>
+
+            <div style={styles.paymentSummary}>
+              <div>
+                <span>Total Amount</span>
+                <strong>{formatAmount(getTotal(selectedBooking))}</strong>
+              </div>
+
+              <div>
+                <span>Already Paid</span>
+                <strong>{formatAmount(getPaid(selectedBooking))}</strong>
+              </div>
+
+              <div>
+                <span>Pending Amount</span>
+                <strong style={{ color: "#dc2626" }}>
+                  {formatAmount(getDue(selectedBooking))}
+                </strong>
+              </div>
+            </div>
+
+            <form onSubmit={handleAddPayment}>
+              <label style={styles.label}>Payment Amount (₹)</label>
+              <input
+                type="number"
+                min="0.01"
+                max={getDue(selectedBooking)}
+                step="0.01"
+                required
+                value={paymentAmount}
+                onChange={(e) => setPaymentAmount(e.target.value)}
+                placeholder="Enter received amount"
+                style={styles.modalInput}
+              />
+
+              <label style={styles.label}>Payment Mode</label>
+              <select
+                value={paymentMode}
+                onChange={(e) => {
+                  setPaymentMode(e.target.value);
+                  setUtrNumber("");
+                }}
+                style={styles.modalInput}
+              >
+                <option value="CASH">CASH</option>
+                <option value="ONLINE">ONLINE</option>
+              </select>
+
+              {paymentMode === "ONLINE" && (
+                <>
+                  <label style={styles.label}>UTR Number</label>
+                  <input
+                    type="text"
+                    required
+                    value={utrNumber}
+                    onChange={(e) => setUtrNumber(e.target.value)}
+                    placeholder="Enter UTR / Transaction ID"
+                    style={styles.modalInput}
+                  />
+                </>
+              )}
+
+              <label style={styles.label}>Payment Date</label>
+              <input
+                type="date"
+                required
+                value={paymentDate}
+                onChange={(e) => setPaymentDate(e.target.value)}
+                style={styles.modalInput}
+              />
+
+              <div style={styles.modalActions}>
+                <button
+                  type="button"
+                  onClick={closePaymentModal}
+                  style={styles.cancelButton}
+                  disabled={savingPayment}
+                >
+                  Cancel
+                </button>
+
+                <button
+                  type="submit"
+                  style={styles.savePaymentButton}
+                  disabled={savingPayment}
+                >
+                  {savingPayment ? "Saving..." : "Save Payment"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -447,7 +711,7 @@ const styles = {
   table: {
     width: "100%",
     borderCollapse: "collapse",
-    minWidth: "1250px",
+    minWidth: "1350px",
     textAlign: "left",
   },
   th: {
@@ -469,6 +733,20 @@ const styles = {
     minWidth: "260px",
     lineHeight: 1.8,
   },
+  paidTd: {
+    padding: "15px 12px",
+    color: "#15803d",
+    fontWeight: "bold",
+    borderBottom: "1px solid #eee",
+    fontSize: "13px",
+  },
+  dueTd: {
+    padding: "15px 12px",
+    color: "#dc2626",
+    fontWeight: "bold",
+    borderBottom: "1px solid #eee",
+    fontSize: "13px",
+  },
   statusSelect: {
     padding: "7px",
     border: "1px solid #ddd",
@@ -478,7 +756,23 @@ const styles = {
   },
   actions: {
     display: "flex",
-    gap: "8px",
+    gap: "7px",
+  },
+  paymentButton: {
+    background: "#dcfce7",
+    color: "#15803d",
+    border: "none",
+    borderRadius: "6px",
+    padding: "8px",
+    cursor: "pointer",
+  },
+  historyButton: {
+    background: "#f3e8ff",
+    color: "#7e22ce",
+    border: "none",
+    borderRadius: "6px",
+    padding: "8px",
+    cursor: "pointer",
   },
   editButton: {
     background: "#eaf0ff",
@@ -495,6 +789,40 @@ const styles = {
     borderRadius: "6px",
     padding: "8px",
     cursor: "pointer",
+  },
+  historyCell: {
+    padding: "20px",
+    background: "#f8faff",
+    borderBottom: "1px solid #ddd",
+  },
+  historyHeading: {
+    color: "#1746a2",
+    fontSize: "16px",
+    marginTop: 0,
+  },
+  historyTableWrapper: {
+    overflowX: "auto",
+  },
+  historyTable: {
+    width: "100%",
+    borderCollapse: "collapse",
+    background: "white",
+  },
+  historyTh: {
+    textAlign: "left",
+    padding: "12px",
+    background: "#eaf0ff",
+    color: "#1746a2",
+    fontSize: "13px",
+  },
+  historyTd: {
+    padding: "12px",
+    borderBottom: "1px solid #eee",
+    fontSize: "13px",
+  },
+  noHistory: {
+    color: "#777",
+    fontSize: "13px",
   },
   empty: {
     textAlign: "center",
@@ -520,6 +848,96 @@ const styles = {
     color: "#777",
     fontSize: "13px",
     marginTop: "15px",
+  },
+  modalOverlay: {
+    position: "fixed",
+    inset: 0,
+    background: "rgba(0,0,0,0.5)",
+    display: "flex",
+    justifyContent: "center",
+    alignItems: "center",
+    padding: "15px",
+    zIndex: 1000,
+  },
+  modal: {
+    background: "white",
+    width: "100%",
+    maxWidth: "480px",
+    maxHeight: "90vh",
+    overflowY: "auto",
+    borderRadius: "14px",
+    padding: "25px",
+    boxShadow: "0 10px 35px rgba(0,0,0,0.2)",
+  },
+  modalHeader: {
+    display: "flex",
+    justifyContent: "space-between",
+    alignItems: "flex-start",
+    marginBottom: "20px",
+  },
+  modalTitle: {
+    margin: 0,
+    color: "#173f8a",
+    fontSize: "22px",
+  },
+  modalSubtitle: {
+    color: "#777",
+    marginBottom: 0,
+  },
+  closeButton: {
+    border: "none",
+    background: "#f1f5f9",
+    borderRadius: "6px",
+    padding: "7px",
+    cursor: "pointer",
+  },
+  paymentSummary: {
+    display: "grid",
+    gridTemplateColumns: "repeat(3, 1fr)",
+    gap: "8px",
+    background: "#f4f7fc",
+    padding: "13px",
+    borderRadius: "9px",
+    marginBottom: "20px",
+  },
+  label: {
+    display: "block",
+    fontSize: "13px",
+    fontWeight: "bold",
+    color: "#444",
+    marginBottom: "7px",
+    marginTop: "14px",
+  },
+  modalInput: {
+    width: "100%",
+    boxSizing: "border-box",
+    padding: "11px",
+    border: "1px solid #ddd",
+    borderRadius: "7px",
+    outline: "none",
+    fontSize: "14px",
+  },
+  modalActions: {
+    display: "flex",
+    justifyContent: "flex-end",
+    gap: "10px",
+    marginTop: "25px",
+  },
+  cancelButton: {
+    padding: "11px 17px",
+    border: "1px solid #ddd",
+    borderRadius: "7px",
+    background: "white",
+    cursor: "pointer",
+  },
+  savePaymentButton: {
+    padding: "11px 17px",
+    border: "none",
+    borderRadius: "7px",
+    background: "#1746a2",
+    color: "white",
+    cursor: "pointer",
+    fontWeight: "bold",
   },
 };
 

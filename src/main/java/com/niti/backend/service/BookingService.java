@@ -2,10 +2,12 @@
 package com.niti.backend.service;
 
 import com.niti.backend.model.Booking;
+import com.niti.backend.model.Booking.PaymentEntry;
 import com.niti.backend.repository.BookingRepository;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
@@ -30,10 +32,31 @@ public class BookingService {
             throw new IllegalArgumentException("Customer name is required");
         }
 
+        if (booking.getPayments() == null) {
+            booking.setPayments(new ArrayList<>());
+        }
+
         validateAmounts(
                 booking.getTotalAmount(),
                 booking.getAdvanceAmount()
         );
+
+        // Validate and calculate initial payment history
+        if (!booking.getPayments().isEmpty()) {
+
+            double paymentTotal = 0;
+
+            for (PaymentEntry payment : booking.getPayments()) {
+                validatePayment(payment);
+                paymentTotal += payment.getAmount();
+            }
+
+            if (Math.abs(paymentTotal - booking.getAdvanceAmount()) > 0.01) {
+                throw new IllegalArgumentException(
+                        "Advance amount must match payment history total"
+                );
+            }
+        }
 
         booking.setBookingId(
                 "NJ-" + UUID.randomUUID()
@@ -43,10 +66,6 @@ public class BookingService {
         );
 
         calculatePayment(booking);
-
-        booking.setStatus(
-                booking.getDueAmount() == 0 ? "COMPLETE" : "PENDING"
-        );
 
         if (booking.getBookingDate() == null) {
             booking.setBookingDate(LocalDateTime.now());
@@ -127,6 +146,10 @@ public class BookingService {
             existing.setItems(updatedBooking.getItems());
         }
 
+        if (updatedBooking.getDigitalSize() != null) {
+            existing.setDigitalSize(updatedBooking.getDigitalSize());
+        }
+
         if (updatedBooking.getGsm() != null) {
             existing.setGsm(updatedBooking.getGsm());
         }
@@ -149,9 +172,15 @@ public class BookingService {
             );
         }
 
-        existing.setTotalAmount(updatedBooking.getTotalAmount());
-        existing.setAdvanceAmount(updatedBooking.getAdvanceAmount());
+        if (updatedBooking.getTotalAmount() < 0) {
+            throw new IllegalArgumentException(
+                    "Total amount cannot be negative"
+            );
+        }
 
+        existing.setTotalAmount(updatedBooking.getTotalAmount());
+
+        // Do not overwrite payment history or paid amount while editing.
         validateAmounts(
                 existing.getTotalAmount(),
                 existing.getAdvanceAmount()
@@ -159,21 +188,41 @@ public class BookingService {
 
         calculatePayment(existing);
 
-        String requestedStatus = updatedBooking.getStatus();
+        return bookingRepository.save(existing);
+    }
 
-        if (requestedStatus != null && !requestedStatus.isBlank()) {
+    // ADD NEW PAYMENT / RECEIVE PENDING PAYMENT
+    public Booking addPayment(String id, PaymentEntry payment) {
 
-            String status = requestedStatus.trim().toUpperCase();
+        Booking existing = getBookingById(id);
 
-            if (!status.equals("PENDING") &&
-                    !status.equals("COMPLETE")) {
-                throw new IllegalArgumentException(
-                        "Status must be PENDING or COMPLETE"
-                );
-            }
+        validatePayment(payment);
 
-            existing.setStatus(status);
+        double newPaidAmount =
+                existing.getAdvanceAmount() + payment.getAmount();
+
+        if (newPaidAmount > existing.getTotalAmount() + 0.01) {
+            throw new IllegalArgumentException(
+                    "Payment amount cannot be greater than pending amount"
+            );
         }
+
+        if (existing.getPayments() == null) {
+            existing.setPayments(new ArrayList<>());
+        }
+
+        if (payment.getPaymentDate() == null) {
+            payment.setPaymentDate(LocalDateTime.now());
+        }
+
+        // Store payment history
+        existing.getPayments().add(payment);
+
+        // Update total paid amount
+        existing.setAdvanceAmount(newPaidAmount);
+
+        // Automatically calculate due and status
+        calculatePayment(existing);
 
         return bookingRepository.save(existing);
     }
@@ -207,19 +256,82 @@ public class BookingService {
         bookingRepository.delete(booking);
     }
 
+    // PAYMENT VALIDATION
+    private void validatePayment(PaymentEntry payment) {
+
+        if (payment == null) {
+            throw new IllegalArgumentException("Payment details are required");
+        }
+
+        if (!Double.isFinite(payment.getAmount()) ||
+                payment.getAmount() <= 0) {
+            throw new IllegalArgumentException(
+                    "Payment amount must be greater than zero"
+            );
+        }
+
+        if (payment.getPaymentMode() == null ||
+                payment.getPaymentMode().isBlank()) {
+            throw new IllegalArgumentException("Payment mode is required");
+        }
+
+        String mode = payment.getPaymentMode().trim().toUpperCase();
+
+        if (!mode.equals("CASH") && !mode.equals("ONLINE")) {
+            throw new IllegalArgumentException(
+                    "Payment mode must be CASH or ONLINE"
+            );
+        }
+
+        payment.setPaymentMode(mode);
+
+        if (mode.equals("ONLINE")) {
+
+            if (payment.getUtrNumber() == null ||
+                    payment.getUtrNumber().isBlank()) {
+                throw new IllegalArgumentException(
+                        "UTR number is required for online payment"
+                );
+            }
+
+            payment.setUtrNumber(payment.getUtrNumber().trim());
+
+        } else {
+            payment.setUtrNumber(null);
+        }
+
+        if (payment.getPaymentDate() == null) {
+            payment.setPaymentDate(LocalDateTime.now());
+        }
+    }
+
     // PAYMENT CALCULATION
     private void calculatePayment(Booking booking) {
 
         double due = booking.getTotalAmount()
                 - booking.getAdvanceAmount();
 
-        booking.setDueAmount(due);
+        if (due < 0 && due > -0.01) {
+            due = 0;
+        }
+
+        booking.setDueAmount(Math.max(0, due));
+
+        booking.setStatus(
+                booking.getDueAmount() <= 0.01
+                        ? "COMPLETE"
+                        : "PENDING"
+        );
     }
 
     // AMOUNT VALIDATION
     private void validateAmounts(double total, double advance) {
 
-        if (total < 0 || advance < 0 || advance > total) {
+        if (!Double.isFinite(total) ||
+                !Double.isFinite(advance) ||
+                total < 0 ||
+                advance < 0 ||
+                advance > total + 0.01) {
             throw new IllegalArgumentException(
                     "Invalid booking amount"
             );

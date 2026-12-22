@@ -64,6 +64,9 @@ public class Booking {
     @JsonAlias("pvc_gumming_qty")
     private Integer pvcGummingQty;
 
+    // PAYMENT HISTORY
+    private List<PaymentEntry> payments = new ArrayList<>();
+
     public Booking() {
     }
 
@@ -219,5 +222,66 @@ public class Booking {
 
     public void setPvcGummingQty(Integer pvcGummingQty) {
         this.pvcGummingQty = pvcGummingQty;
+    }
+
+    // PAYMENT HISTORY GETTER AND SETTER
+
+    public List<PaymentEntry> getPayments() {
+        return payments;
+    }
+
+    public void setPayments(List<PaymentEntry> payments) {
+        this.payments = payments != null
+                ? payments
+                : new ArrayList<>();
+    }
+
+    // INDIVIDUAL PAYMENT RECORD
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public static class PaymentEntry {
+
+        private double amount;
+
+        private String paymentMode;
+
+        private String utrNumber;
+
+        private LocalDateTime paymentDate;
+
+        public PaymentEntry() {
+        }
+
+        public double getAmount() {
+            return amount;
+        }
+
+        public void setAmount(double amount) {
+            this.amount = amount;
+        }
+
+        public String getPaymentMode() {
+            return paymentMode;
+        }
+
+        public void setPaymentMode(String paymentMode) {
+            this.paymentMode = paymentMode;
+        }
+
+        public String getUtrNumber() {
+            return utrNumber;
+        }
+
+        public void setUtrNumber(String utrNumber) {
+            this.utrNumber = utrNumber;
+        }
+
+        public LocalDateTime getPaymentDate() {
+            return paymentDate;
+        }
+
+        public void setPaymentDate(LocalDateTime paymentDate) {
+            this.paymentDate = paymentDate;
+        }
     }
 }

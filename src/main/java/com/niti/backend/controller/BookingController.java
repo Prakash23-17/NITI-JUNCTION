@@ -2,6 +2,7 @@
 package com.niti.backend.controller;
 
 import com.niti.backend.model.Booking;
+import com.niti.backend.model.Booking.PaymentEntry;
 import com.niti.backend.service.BookingService;
 
 import org.springframework.http.ResponseEntity;
@@ -78,7 +79,6 @@ public class BookingController {
         );
     }
 
-
     // UPDATE ONLY STATUS
     @PutMapping("/{id}/status")
     public ResponseEntity<Booking> updateBookingStatus(
@@ -90,6 +90,16 @@ public class BookingController {
         );
     }
 
+    // ADD NEW PAYMENT
+    @PostMapping("/{id}/payments")
+    public ResponseEntity<Booking> addPayment(
+            @PathVariable String id,
+            @RequestBody PaymentEntry payment) {
+
+        return ResponseEntity.ok(
+                bookingService.addPayment(id, payment)
+        );
+    }
 
     // DELETE BOOKING
     @DeleteMapping("/{id}")

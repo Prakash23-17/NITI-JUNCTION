@@ -1,13 +1,48 @@
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Users, Search, RefreshCw } from "lucide-react";
 import api from "../services/api";
 
+function getTodayDate() {
+  const today = new Date();
+  const year = today.getFullYear();
+  const month = String(today.getMonth() + 1).padStart(2, "0");
+  const day = String(today.getDate()).padStart(2, "0");
+
+  return `${year}-${month}-${day}`;
+}
+
+function getBookingDate(booking) {
+  const date =
+    booking.bookingDate ||
+    booking.booking_date ||
+    booking.date;
+
+  if (!date) return "";
+
+  if (typeof date === "string") {
+    const match = date.match(/^(\d{4}-\d{2}-\d{2})/);
+    if (match) return match[1];
+  }
+
+  const parsed = new Date(date);
+
+  if (Number.isNaN(parsed.getTime())) return "";
+
+  const year = parsed.getFullYear();
+  const month = String(parsed.getMonth() + 1).padStart(2, "0");
+  const day = String(parsed.getDate()).padStart(2, "0");
+
+  return `${year}-${month}-${day}`;
+}
+
 function Customers() {
   const [customers, setCustomers] = useState([]);
+  const [bookings, setBookings] = useState([]);
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [selectedDate, setSelectedDate] = useState(getTodayDate());
 
   const fetchCustomers = async () => {
     try {
@@ -15,75 +50,18 @@ function Customers() {
       setError("");
 
       const response = await api.get("/api/bookings");
-      const bookings = Array.isArray(response.data)
+
+      const bookingData = Array.isArray(response.data)
         ? response.data
         : [];
 
-      const customerMap = new Map();
-
-      bookings.forEach((booking) => {
-        const name = String(
-          booking.customerName ||
-          booking.customer_name ||
-          ""
-        ).trim();
-
-        const mobile = String(booking.mobile || "").trim();
-
-        if (!name) return;
-
-        // Name aur mobile dono se unique customer identify hoga
-        const normalizedName = name.toLowerCase();
-        const normalizedMobile = mobile.replace(/\D/g, "");
-
-        const key = `${normalizedName}_${normalizedMobile}`;
-
-        if (!customerMap.has(key)) {
-          customerMap.set(key, {
-            name,
-            mobile: mobile || "-",
-            totalBookings: 0,
-            totalAmount: 0,
-            paidAmount: 0,
-            pendingAmount: 0,
-          });
-        }
-
-        const customer = customerMap.get(key);
-
-        customer.totalBookings += 1;
-
-        customer.totalAmount += Number(
-          booking.totalAmount ??
-          booking.total_payment ??
-          0
-        );
-
-        customer.paidAmount += Number(
-          booking.advanceAmount ??
-          booking.paid_amount ??
-          booking.paidAmount ??
-          0
-        );
-
-        customer.pendingAmount += Number(
-          booking.dueAmount ??
-          booking.due_amount ??
-          Math.max(
-            0,
-            Number(booking.totalAmount ?? booking.total_payment ?? 0) -
-            Number(booking.advanceAmount ?? booking.paid_amount ?? 0)
-          )
-        );
-      });
-
-      setCustomers(Array.from(customerMap.values()));
+      setBookings(bookingData);
     } catch (err) {
       console.error("CUSTOMER LOAD ERROR:", err);
 
       setError(
         err.response?.data?.message ||
-        "Customers load nahi ho paye. Please try again."
+          "Customers load nahi ho paye. Please try again."
       );
     } finally {
       setLoading(false);
@@ -94,13 +72,104 @@ function Customers() {
     fetchCustomers();
   }, []);
 
-  const filteredCustomers = customers.filter((customer) =>
-    customer.name.toLowerCase().includes(search.toLowerCase()) ||
-    customer.mobile.includes(search)
-  );
+  // Selected date ke bookings filter karna
+  const filteredBookings = useMemo(() => {
+    return selectedDate === "ALL"
+      ? bookings
+      : bookings.filter(
+          (booking) => getBookingDate(booking) === selectedDate
+        );
+  }, [bookings, selectedDate]);
+
+  // Customer calculation - memoized data par hi chalega
+  useEffect(() => {
+    const customerMap = new Map();
+
+    filteredBookings.forEach((booking) => {
+      const name = String(
+        booking.customerName ||
+          booking.customer_name ||
+          ""
+      ).trim();
+
+      const mobile = String(booking.mobile || "").trim();
+
+      if (!name) return;
+
+      const normalizedName = name.toLowerCase();
+      const normalizedMobile = mobile.replace(/\D/g, "");
+
+      const key = `${normalizedName}_${normalizedMobile}`;
+
+      if (!customerMap.has(key)) {
+        customerMap.set(key, {
+          name,
+          mobile: mobile || "-",
+          totalBookings: 0,
+          totalAmount: 0,
+          paidAmount: 0,
+          pendingAmount: 0,
+        });
+      }
+
+      const customer = customerMap.get(key);
+
+      customer.totalBookings += 1;
+
+      const total = Number(
+        booking.totalAmount ??
+          booking.total_payment ??
+          0
+      );
+
+      const paid = Number(
+        booking.advanceAmount ??
+          booking.paid_amount ??
+          booking.paidAmount ??
+          0
+      );
+
+      const pending = Number(
+        booking.dueAmount ??
+          booking.due_amount ??
+          Math.max(0, total - paid)
+      );
+
+      customer.totalAmount += total;
+      customer.paidAmount += paid;
+      customer.pendingAmount += pending;
+    });
+
+    setCustomers(Array.from(customerMap.values()));
+  }, [filteredBookings]);
+
+  // Search filter
+  const filteredCustomers = useMemo(() => {
+    const searchText = search.trim().toLowerCase();
+
+    return customers.filter(
+      (customer) =>
+        customer.name.toLowerCase().includes(searchText) ||
+        customer.mobile.includes(searchText)
+    );
+  }, [customers, search]);
 
   const money = (amount) =>
     "₹" + Number(amount || 0).toLocaleString("en-IN");
+
+  const formatSelectedDate = () => {
+    if (selectedDate === "ALL") {
+      return "All Dates";
+    }
+
+    const date = new Date(`${selectedDate}T00:00:00`);
+
+    return date.toLocaleDateString("en-IN", {
+      day: "2-digit",
+      month: "long",
+      year: "numeric",
+    });
+  };
 
   return (
     <div style={styles.container}>
@@ -114,13 +183,58 @@ function Customers() {
 
         <div style={styles.totalBox}>
           <Users size={22} />
-          <span>{customers.length} Customers</span>
+          <span>{filteredCustomers.length} Customers</span>
         </div>
       </div>
 
+      {/* DATE FILTER */}
+      <div style={styles.dateSection}>
+        <div style={styles.dateInfo}>
+          <strong>Customer Date:</strong>
+          <span>{formatSelectedDate()}</span>
+        </div>
+
+        <div style={styles.dateControls}>
+          <input
+            type="date"
+            value={selectedDate === "ALL" ? "" : selectedDate}
+            onChange={(e) => {
+              if (e.target.value) {
+                setSelectedDate(e.target.value);
+              }
+            }}
+            style={styles.dateInput}
+          />
+
+          <button
+            type="button"
+            onClick={() => setSelectedDate("ALL")}
+            style={{
+              ...styles.allButton,
+              background:
+                selectedDate === "ALL" ? "#173f8a" : "#fff",
+              color:
+                selectedDate === "ALL" ? "#fff" : "#1746a2",
+            }}
+          >
+            All Customers
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSelectedDate(getTodayDate())}
+            style={styles.todayButton}
+          >
+            Today
+          </button>
+        </div>
+      </div>
+
+      {/* SEARCH AND REFRESH */}
       <div style={styles.toolbar}>
         <div style={styles.searchBox}>
           <Search size={19} color="#777" />
+
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
@@ -130,6 +244,7 @@ function Customers() {
         </div>
 
         <button
+          type="button"
           onClick={fetchCustomers}
           style={styles.refreshButton}
           disabled={loading}
@@ -161,7 +276,7 @@ function Customers() {
               {filteredCustomers.length === 0 ? (
                 <tr>
                   <td colSpan="6" style={styles.empty}>
-                    No customers found.
+                    No customers found for this date.
                   </td>
                 </tr>
               ) : (
@@ -173,7 +288,9 @@ function Customers() {
                       <strong>{customer.name}</strong>
                     </td>
 
-                    <td style={styles.td}>{customer.mobile}</td>
+                    <td style={styles.td}>
+                      {customer.mobile}
+                    </td>
 
                     <td style={styles.td}>
                       {customer.totalBookings}
@@ -206,6 +323,12 @@ function Customers() {
           </table>
         </div>
       )}
+
+      <p style={styles.count}>
+        Showing {filteredCustomers.length} customers
+        {" | "}
+        {formatSelectedDate()}
+      </p>
     </div>
   );
 }
@@ -241,6 +364,50 @@ const styles = {
     background: "#fff",
     padding: "14px 18px",
     borderRadius: "9px",
+  },
+  dateSection: {
+    display: "flex",
+    justifyContent: "space-between",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: "15px",
+    background: "#fff",
+    padding: "16px",
+    borderRadius: "10px",
+    marginBottom: "20px",
+  },
+  dateInfo: {
+    display: "flex",
+    flexDirection: "column",
+    gap: "6px",
+    color: "#1746a2",
+  },
+  dateControls: {
+    display: "flex",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: "10px",
+  },
+  dateInput: {
+    padding: "11px",
+    border: "1px solid #ddd",
+    borderRadius: "7px",
+    fontSize: "13px",
+  },
+  allButton: {
+    border: "1px solid #1746a2",
+    borderRadius: "7px",
+    padding: "11px 15px",
+    cursor: "pointer",
+    fontWeight: "bold",
+  },
+  todayButton: {
+    background: "#eaf0ff",
+    color: "#1746a2",
+    border: "none",
+    borderRadius: "7px",
+    padding: "11px 15px",
+    cursor: "pointer",
   },
   toolbar: {
     display: "flex",
@@ -309,6 +476,11 @@ const styles = {
   },
   error: {
     color: "#dc2626",
+  },
+  count: {
+    color: "#777",
+    fontSize: "13px",
+    marginTop: "15px",
   },
 };
 
